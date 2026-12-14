@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Health-HomeLab</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/dashboard.js"></script>
+</head>
+<body>
+  <a class="skip" href="#resumen">Ir al resumen</a>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="#resumen"><span class="brand-icon" aria-hidden="true">⌁</span><span>Health<span class="brand-light">HomeLab</span></span></a>
+      <div class="sidebar-host"><span class="dot"></span><span id="sidebar-host">Servidor local</span></div>
+      <nav aria-label="Secciones">
+        <a href="#resumen"><span aria-hidden="true">▦</span> Resumen</a>
+        <a href="#sistema"><span aria-hidden="true">▤</span> Sistema</a>
+        <a href="#almacenamiento"><span aria-hidden="true">◉</span> Almacenamiento</a>
+        <a href="#red"><span aria-hidden="true">↔</span> Red</a>
+        <a href="#servicios"><span aria-hidden="true">◫</span> Servicios</a>
+        <a href="#procesos"><span aria-hidden="true">≋</span> Procesos</a>
+      </nav>
+      <p class="sidebar-footer">Monitor de infraestructura<br><strong>SOLO LECTURA</strong></p>
+    </aside>
+    <main id="resumen">
+      <header class="page-header">
+        <div>
+          <div class="eyebrow">INFRAESTRUCTURA <span> / </span> MONITOREO</div>
+          <h1>Estado del servidor</h1>
+          <div class="headline-meta">
+            <span id="host">Consultando equipo</span>
+            <span id="mode" class="badge demo" hidden>Modo demostración</span>
+            <span id="health" class="badge" aria-live="polite">Cargando</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="refresh" type="button"><span aria-hidden="true">↻</span> Actualizar</button>
+          <p id="updated" role="status">Esperando lecturas</p>
+        </div>
+      </header>
+      <div class="settings">
+        <label class="auto"><input type="checkbox" id="automatic"> Actualización automática</label>
+        <label class="interval">Intervalo <select id="interval"><option value="10">10 s</option><option value="30">30 s</option><option value="60">60 s</option></select></label>
+      </div>
+
+      <section id="attention" class="attention" aria-labelledby="attention-title" aria-live="polite"></section>
+
+      <section class="summary" aria-labelledby="summary-title">
+        <div class="section-heading"><h2 id="summary-title">Resumen de recursos</h2><p>Últimas lecturas por componente</p></div>
+        <div class="cards" id="cards"></div>
+      </section>
+
+      <section aria-labelledby="details-title" class="details">
+        <div class="section-heading"><h2 id="details-title">Detalle del servidor</h2></div>
+        <div id="detail-panels"></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
