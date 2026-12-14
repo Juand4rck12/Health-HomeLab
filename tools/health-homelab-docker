@@ -1,0 +1,56 @@
+#!/usr/bin/python3 -I
+"""Collect a bounded snapshot from the local Docker engine. Takes no arguments."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent", "DOCKER_CONFIG": "/nonexistent"}
+BASE = [DOCKER, "--host", "unix:///var/run/docker.sock"]
+LIST = '{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"status":{{json .Status}},"ports":{{json .Ports}}}'
+STATS = '{"id":{{json .ID}},"cpu":{{json .CPUPerc}},"memory":{{json .MemUsage}},"memory_percent":{{json .MemPerc}}}'
+
+
+def read_rows(arguments, timeout):
+    result = subprocess.run(
+        BASE + arguments, shell=False, capture_output=True, env=ENV, timeout=timeout, check=False,
+    )
+    if result.returncode or len(result.stdout) > 750_000:
+        return None
+    return [json.loads(line) for line in result.stdout.splitlines() if line]
+
+
+def collect():
+    if not Path(DOCKER).is_file():
+        return {"status": "missing", "rows": []}
+    rows = read_rows(["container", "ls", "--all", "--format", LIST], 2)
+    if rows is None:
+        return {"status": "engine", "rows": []}
+    stats = {}
+    if any(row["state"] == "running" for row in rows):
+        try:
+            stats = {row["id"]: row for row in read_rows(
+                ["container", "stats", "--no-stream", "--format", STATS], 5
+            ) or []}
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+    for row in rows:
+        readings = stats.get(row.pop("id"), {})
+        row.update({key: readings.get(key) for key in ("cpu", "memory", "memory_percent")})
+    return {"status": "ok", "rows": rows}
+
+
+def main():
+    if len(sys.argv) != 1:
+        return 2
+    try:
+        payload = collect()
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        payload = {"status": "failed", "rows": []}
+    print(json.dumps(payload))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

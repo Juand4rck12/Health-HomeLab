@@ -1,0 +1,114 @@
+#!/usr/bin/python3 -I
+"""Collect a bounded snapshot from local disks. Takes no arguments."""
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import time
+
+SMARTCTL = "/usr/sbin/smartctl"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/bin", "LC_ALL": "C"}
+
+
+def device_type(path):
+    device = (path / "device").resolve()
+    if any(re.fullmatch(r"usb[0-9]+", part) for part in device.parts):
+        return None
+    if re.fullmatch(r"sd[a-z]+", path.name) and any(
+        re.fullmatch(r"ata[0-9]+", part) for part in device.parts
+    ):
+        return "ata"
+    if re.fullmatch(r"nvme[0-9]+n[0-9]+", path.name):
+        return "nvme"
+    return None
+
+
+def project(data):
+    attribs = {}
+    wanted = {
+        "Reallocated_Sector_Ct": "reallocated", "Current_Pending_Sector": "pending",
+        "Offline_Uncorrectable": "offline", "Reported_Uncorrect": "reported",
+        "UDMA_CRC_Error_Count": "crc", "Load_Cycle_Count": "load_cycles",
+    }
+    for item in data.get("ata_smart_attributes", {}).get("table", []):
+        if item.get("name") in wanted:
+            attribs[wanted[item["name"]]] = item.get("raw", {}).get("value")
+    log = data.get("ata_smart_error_log", {})
+    errors = log.get("extended") or log.get("summary") or {}
+    latest = next(iter(errors.get("table", [])), {})
+    tests = data.get("ata_smart_self_test_log", {})
+    history = (tests.get("extended") or tests.get("standard") or {}).get("table", [])[:10]
+    nvme = data.get("nvme_smart_health_information_log", {})
+    return {
+        **attribs, "passed": data.get("smart_status", {}).get("passed"),
+        "hours": data.get("power_on_time", {}).get("hours", nvme.get("power_on_hours")),
+        "cycles": data.get("power_cycle_count", nvme.get("power_cycles")),
+        "temperature": data.get("temperature", {}).get("current", nvme.get("temperature")),
+        "ata_errors": errors.get("count"), "media_errors": nvme.get("media_errors"),
+        "latest": latest.get("completion_registers", {}).get("error") if latest else None,
+        "latest_type": latest.get("error_description"),
+        "latest_hours": latest.get("lifetime_hours"),
+        "tests": [{"type": t.get("type", {}).get("string"), "code": t.get("status", {}).get("value"),
+                   "hours": t.get("lifetime_hours")} for t in history],
+    }
+
+
+def collect(path, deadline):
+    node = Path("/dev") / path.name
+    protocol = device_type(path)
+    result = {"name": path.name, "status": "unsupported"}
+    if not protocol:
+        return result
+    try:
+        diskseq = path / "diskseq"
+        if diskseq.is_file():
+            result["identity"] = diskseq.read_text().strip()
+        mode = node.lstat()
+        expected = (path / "dev").read_text().strip()
+        if not stat.S_ISBLK(mode.st_mode) or expected != f"{os.major(mode.st_rdev)}:{os.minor(mode.st_rdev)}":
+            return result
+        runtime = path / "device/power/runtime_status"
+        if runtime.exists() and runtime.read_text().strip() in ("suspended", "suspending"):
+            return {**result, "status": "sleeping"}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {**result, "status": "timeout"}
+        options = ["-n", "standby,100,101"] if protocol == "ata" else []
+        cmd = subprocess.run(
+            [SMARTCTL, "-j", "-x", "-d", protocol, *options, str(node)],
+            shell=False, capture_output=True, env=ENV, timeout=min(remaining, 3), check=False,
+        )
+        if cmd.returncode in (100, 101):
+            return {**result, "status": "sleeping" if cmd.returncode == 100 else "unsupported"}
+        if cmd.returncode & 3 or len(cmd.stdout) > 500_000:
+            return {**result, "status": "failed"}
+        values = project(json.loads(cmd.stdout))
+        if not any(value is not None and value != [] for value in values.values()):
+            return result
+        return {**result, "status": "ok", "values": values}
+    except subprocess.TimeoutExpired:
+        return {**result, "status": "timeout"}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {**result, "status": "failed"}
+
+
+def main():
+    if len(sys.argv) != 1:
+        return 2
+    if not Path(SMARTCTL).is_file():
+        print(json.dumps({"status": "missing", "rows": []}))
+        return 0
+    deadline = time.monotonic() + 8
+    rows = [
+        collect(path, deadline) for path in sorted(Path("/sys/block").iterdir())
+        if (path / "device").exists() and not path.name.startswith(("sr", "loop", "ram"))
+    ]
+    print(json.dumps({"status": "ok", "rows": rows}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

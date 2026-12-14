@@ -1,0 +1,10 @@
+.venv/
+.env
+!.env.example
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.log
+*.tmp
+.coverage
+artifacts/
